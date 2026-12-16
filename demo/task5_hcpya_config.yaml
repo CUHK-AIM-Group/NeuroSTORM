@@ -1,0 +1,8 @@
+voxel_root: ../data/task5/voxel
+fc_root: ../data/task5/fc
+band_clip_root: ../data/task5/points
+protocol: task5_hcpya_protocol.json
+checkpoint_root: ../checkpoints/task5
+output_dir: ../results/task5_hcpya
+repo_id: zxcvb20001/NeuroSTORM
+revision: main

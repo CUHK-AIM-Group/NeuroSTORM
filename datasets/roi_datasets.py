@@ -199,6 +199,7 @@ class FCGraphDataset(Dataset):
         threshold=None,  # Threshold for edge pruning (None = keep all)
         use_augmentations=False,
         train=True,
+        graph_use_configured_fc=False,
         **kwargs
     ):
         """
@@ -217,6 +218,7 @@ class FCGraphDataset(Dataset):
         self.atlas_name = atlas_name
         self.fc_type = fc_type
         self.threshold = threshold
+        self.graph_use_configured_fc = graph_use_configured_fc
         self.use_augmentations = use_augmentations
         self.train = train
 
@@ -253,9 +255,14 @@ class FCGraphDataset(Dataset):
 
         num_nodes = corr.shape[0]
 
-        # Build full graph using |correlation| as edge weights
-        abs_corr = np.abs(corr)
-        mask = abs_corr > 0
+        # Use the configured FC matrix for edges (correlation node features).
+        edge_matrix = np.load(fc_file) if self.graph_use_configured_fc else corr
+        if edge_matrix.shape != corr.shape or not np.isfinite(edge_matrix).all():
+            raise ValueError(f"invalid edge matrix in {fc_file}")
+        abs_corr = np.abs(edge_matrix).copy()
+        np.fill_diagonal(abs_corr, 0.0)
+        edge_threshold = self.threshold if self.graph_use_configured_fc and self.threshold is not None else 0
+        mask = abs_corr > edge_threshold
         src, dst = np.nonzero(mask)
         edge_index = torch.tensor(np.stack([src, dst]), dtype=torch.long)
         edge_attr = torch.tensor(abs_corr[src, dst], dtype=torch.float).unsqueeze(-1)

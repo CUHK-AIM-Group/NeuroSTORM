@@ -14,7 +14,9 @@ def load_model(model_name, hparams=None):
         # Lazy import: NeuroSTORM depends on mamba_ssm which may not be
         # installed in lightweight / CI environments. Other models should
         # still be loadable without it.
-        from .neurostorm import NeuroSTORM, NeuroSTORMMAE
+        from .neurostorm import NeuroSTORM, NeuroSTORMMAE, TemporalZScoreNeuroSTORM
+        temporal_zscore = getattr(hparams, 'temporal_normalization', 'none') == 'zscore'
+        backbone_class = TemporalZScoreNeuroSTORM if temporal_zscore else NeuroSTORM
         if hparams.pretraining:
             net = NeuroSTORMMAE(
                 img_size=hparams.img_size,
@@ -39,7 +41,7 @@ def load_model(model_name, hparams=None):
                 strd_l_temp=getattr(hparams, 'strd_l_temp', 5),
             )
         else:
-            net = NeuroSTORM(
+            net = backbone_class(
                 img_size=hparams.img_size,
                 in_chans=hparams.in_chans,
                 embed_dim=hparams.embed_dim,
@@ -313,7 +315,14 @@ def load_model(model_name, hparams=None):
     elif model_name == "clf_mlp":
         from .heads import ClsHead
         num_tokens = hparams.embed_dim * (hparams.c_multiplier ** (n_stages - 1))
-        net = ClsHead(version=hparams.clf_head_version, num_classes=hparams.num_classes, num_tokens=num_tokens)
+        head_kwargs = {}
+        if hparams.clf_head_version == "v4" and hparams.model == "neurostorm":
+            token_count = hparams.img_size[3] // hparams.patch_size[3]
+            for size, patch in zip(hparams.img_size[:3], hparams.patch_size[:3]):
+                token_count *= (size // patch) // (2 ** (n_stages - 1))
+            head_kwargs["token_count"] = token_count
+        net = ClsHead(version=hparams.clf_head_version, num_classes=hparams.num_classes,
+                      num_tokens=num_tokens, **head_kwargs)
     elif model_name == "reg_mlp":
         from .heads import RegHead
         num_tokens = hparams.embed_dim * (hparams.c_multiplier ** (n_stages - 1))

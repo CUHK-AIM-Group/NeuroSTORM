@@ -100,10 +100,34 @@ class ClsHeadV3(nn.Module):
 # ---------------------------------------------------------------------------
 # Version-string → class mapping (backward-compatible factory)
 # ---------------------------------------------------------------------------
+@register_head("cls_v4")
+class ClsHeadV4(nn.Module):
+    """Flatten all encoder tokens."""
+
+    def __init__(self, num_classes=2, num_tokens=288, token_count=160,
+                 dropout=0.0, binary_two_logits=False, **_):
+        super().__init__()
+        num_outputs = num_classes if num_classes != 2 or binary_two_logits else 1
+        self.token_count = int(token_count)
+        self.dropout = nn.Dropout(dropout)
+        self.head = nn.Linear(num_tokens * self.token_count, num_outputs)
+
+    def _flatten(self, x):
+        return x.flatten(start_dim=1)
+
+    def forward(self, x):
+        return self.head(self.dropout(self._flatten(x)))
+
+    def forward_with_features(self, x):
+        features = self._flatten(x)
+        return self.head(self.dropout(features)), features
+
+
 _VERSION_MAP: dict[str, type[nn.Module]] = {
     "v1": ClsHeadV1,
     "v2": ClsHeadV2,
     "v3": ClsHeadV3,
+    "v4": ClsHeadV4,
 }
 
 

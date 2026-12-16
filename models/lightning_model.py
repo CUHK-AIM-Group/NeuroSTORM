@@ -267,6 +267,19 @@ class LightningModel(pl.LightningModule):
 
         fmri, subj, target_value, tr, sex = batch.values()
 
+        if (
+            self.hparams.model == 'swift'
+            and getattr(self.hparams, 'temporal_normalization', 'none') == 'zscore'
+        ):
+            centered = fmri - fmri.mean(dim=-1, keepdim=True)
+            scale = fmri.std(dim=-1, keepdim=True, unbiased=False)
+            fmri = torch.where(
+                scale > 1e-6,
+                centered / scale.clamp_min(1e-6),
+                torch.zeros_like(centered),
+            )
+            fmri = fmri - fmri.mean(dim=-1, keepdim=True)
+
         if augment_during_training:
             fmri = self.augment(fmri)
 
@@ -596,6 +609,7 @@ class LightningModel(pl.LightningModule):
             subj_test = np.array(subj_test)
             total_out_valid_logits = torch.cat(out_valid_logits_list, dim=0)
             total_out_valid_target = torch.cat(out_valid_target_list, dim=0)
+            self._write_task5_predictions(subj_valid, total_out_valid_logits, total_out_valid_target, "valid")
 
             if self.hparams.task_name == 'fmri_reid':
                 valid_feat_list = [f for f in out_valid_feat_list if f is not None]
@@ -608,6 +622,7 @@ class LightningModel(pl.LightningModule):
             if len(out_test_logits_list) > 0:
                 total_out_test_logits = torch.cat(out_test_logits_list, dim=0)
                 total_out_test_target = torch.cat(out_test_target_list, dim=0)
+                self._write_task5_predictions(subj_test, total_out_test_logits, total_out_test_target, "test")
                 if self.hparams.task_name == 'fmri_reid':
                     test_feat_list = [f for f in out_test_feat_list if f is not None]
                     if len(test_feat_list) > 0:
@@ -663,6 +678,11 @@ class LightningModel(pl.LightningModule):
                 pickle.dump(self.subject_accuracy, fw)
 
     def _detach_predictions(self, logits, target, head_features):
+        if self.hparams.downstream_task_id == 5 and self.hparams.dataset_name == "HCPTASK":
+            target = target.reshape(-1)
+            logits = logits.reshape(-1, self.hparams.num_classes)
+            return [logits.detach().cpu(), target.detach().cpu(),
+                    None if head_features is None else head_features.detach().cpu()]
         if self.hparams.model in ('brainjepa', 'band', 'brainlm', 'tff'):
             # Keep the leading batch dimension, including a final batch of one.
             target = target.reshape(-1)
@@ -670,6 +690,28 @@ class LightningModel(pl.LightningModule):
             logits, target = logits.squeeze(), target.squeeze()
         return [logits.detach().cpu(), target.detach().cpu(),
                 None if head_features is None else head_features.detach().cpu()]
+
+    def _write_task5_predictions(self, subjects, logits, targets, mode):
+        if (
+            self.hparams.downstream_task_id != 5
+            or self.hparams.dataset_name != "HCPTASK"
+            or getattr(self.hparams, "pretraining", False)
+            or self.trainer.sanity_checking
+        ):
+            return
+        rows = (np.asarray(subjects, dtype=str), logits.detach().cpu().numpy(),
+                targets.detach().cpu().numpy())
+        if torch.distributed.is_available() and torch.distributed.is_initialized():
+            gathered = [None] * torch.distributed.get_world_size()
+            torch.distributed.all_gather_object(gathered, rows)
+            rows = tuple(np.concatenate([item[i] for item in gathered]) for i in range(3))
+        if not self.trainer.is_global_zero:
+            return
+        root = getattr(self.logger, "log_dir", None) or self.trainer.default_root_dir
+        directory = os.path.join(root, "predictions")
+        os.makedirs(directory, exist_ok=True)
+        np.savez_compressed(os.path.join(directory, f"{mode}_epoch_{self.current_epoch:04d}.npz"),
+                            subjects=rows[0], logits=rows[1], targets=rows[2])
 
     def test_step(self, batch, batch_idx):
         if self.hparams.pretraining:
@@ -692,6 +734,7 @@ class LightningModel(pl.LightningModule):
             subj_test = np.array(subj_test)
             total_out_test_logits = torch.cat(out_test_logits_list, dim=0)
             total_out_test_target = torch.cat(out_test_target_list, dim=0)
+            self._write_task5_predictions(subj_test, total_out_test_logits, total_out_test_target, "test")
 
             if self.hparams.task_name == 'fmri_reid':
                 feat_list = [f for f in out_test_feat_list if f is not None]
@@ -821,6 +864,7 @@ class LightningModel(pl.LightningModule):
         
         # model related
         group.add_argument("--model", type=str, default="none", help="which model to be used")
+        group.add_argument("--bnt_mixup_alpha", type=float, default=0.0)
         group.add_argument("--in_chans", type=int, default=1, help="Channel size of input image")
         group.add_argument("--num_classes", type=int, default=2)
         group.add_argument("--embed_dim", type=int, default=24, help="embedding size (recommend to use 24, 36, 48)")
@@ -844,6 +888,7 @@ class LightningModel(pl.LightningModule):
         group.add_argument("--brainjepa_window_length", type=int, default=480,
                            help="Full-scan normalized ROI crop length before selecting 160 time points")
         group.add_argument("--band_base_channels", type=int, default=64)
+        group.add_argument("--temporal_normalization", choices=("none", "zscore"), default="none")
         group.add_argument("--band_transformer_layers", type=int, default=2)
         group.add_argument("--band_num_heads", type=int, default=8)
         group.add_argument("--band_feedforward_dim", type=int, default=2048)

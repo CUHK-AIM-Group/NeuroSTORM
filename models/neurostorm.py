@@ -36,6 +36,7 @@ __all__ = [
     "MERGING_MODE",
     "BasicLayer",
     "NeuroSTORM",
+    "TemporalZScoreNeuroSTORM",
     "NeuroSTORMMAE",
 ]
 
@@ -1071,6 +1072,24 @@ class NeuroSTORM(nn.Module):
             # torch.Size([16, 288, 2, 2, 2, 20])
 
         return x
+
+
+def temporal_zscore(clip, eps=1e-6):
+    """Per-voxel temporal z-score."""
+    clip = clip.float()
+    centered = clip - clip.mean(dim=-1, keepdim=True)
+    scale = clip.std(dim=-1, keepdim=True, unbiased=False)
+    normalized = torch.where(
+        scale > eps, centered / scale.clamp_min(eps), torch.zeros_like(centered)
+    )
+    return normalized - normalized.mean(dim=-1, keepdim=True)
+
+
+class TemporalZScoreNeuroSTORM(NeuroSTORM):
+    """NeuroSTORM with temporal z-score input."""
+
+    def forward(self, x):
+        return super().forward(temporal_zscore(x))
 
 
 class NeuroSTORMMAE(nn.Module):

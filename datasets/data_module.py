@@ -1089,7 +1089,8 @@ class fMRIDataModule(pl.LightningDataModule):
                     "root": image_path,
                     "atlas_name": getattr(self.hparams, 'atlas_name', 'cc200'),
                     "fc_type": getattr(self.hparams, 'fc_type', 'partial_correlation'),
-                    "threshold": getattr(self.hparams, 'fc_threshold', None)}
+                    "threshold": getattr(self.hparams, 'fc_threshold', None),
+                    "graph_use_configured_fc": getattr(self.hparams, 'graph_use_configured_fc', False)}
         else:
             raise ValueError(f"Unknown data_type: {data_type}")
         return Dataset, params
@@ -1178,7 +1179,12 @@ class fMRIDataModule(pl.LightningDataModule):
             params = {
                 "batch_size": self.hparams.batch_size if train else self.hparams.eval_batch_size,
                 "num_workers": self.hparams.num_workers,
-                "drop_last": train if getattr(self.hparams, 'model', None) in ('brainjepa', 'band', 'brainlm', 'tff') else True,
+                "drop_last": train if (
+                    getattr(self.hparams, 'model', None) in ('brainjepa', 'band', 'brainlm', 'tff')
+                    or (getattr(self.hparams, 'downstream_task_id', None) == 5
+                        and getattr(self.hparams, 'dataset_name', None) == 'HCPTASK'
+                        and not self.hparams.pretraining)
+                ) else True,
                 "pin_memory": bool(self.hparams.pin_memory),
                 "persistent_workers": (self.hparams.num_workers > 0) and (train and (self.hparams.strategy == 'ddp')),
                 "shuffle": train,
@@ -1304,5 +1310,7 @@ class fMRIDataModule(pl.LightningDataModule):
                           help="type of functional connectivity")
         group.add_argument("--fc_threshold", type=float, default=None,
                           help="threshold for FC edge pruning (None = keep all edges)")
+        group.add_argument("--graph_use_configured_fc", action="store_true",
+                          help="use the configured FC matrix for graph edges")
 
         return parser

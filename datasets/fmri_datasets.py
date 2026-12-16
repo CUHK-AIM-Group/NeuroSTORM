@@ -41,19 +41,14 @@ def resize_volume(y, target_size):
         raise ValueError(f"y's last dimension {current_size[-1]} and target_size's last dimension {target_size[-1]} must match.")
         
     if current_size[1:4] != tuple(target_size[:3]):
-        resized_y = torch.empty(
-            (current_size[0],) + tuple(target_size),
-            dtype=y.dtype, device=y.device
+        # Vectorized trilinear resize (numerically identical to per-frame loop).
+        resized_y = F.interpolate(
+            y.permute(0, 4, 1, 2, 3).float(),
+            size=tuple(target_size[:3]),
+            mode='trilinear',
+            align_corners=False,
         )
-
-        for i in range(current_size[0]):
-            for t in range(current_size[-1]):
-                data_tensor = y[i, :, :, :, t]
-
-                original_dtype = data_tensor.dtype
-                resized_tensor = F.interpolate(data_tensor.float().unsqueeze(0).unsqueeze(0), size=tuple(target_size[:3]), mode='trilinear', align_corners=False).squeeze(0).squeeze(0).to(original_dtype)
-                resized_y[i, :, :, :, t] = resized_tensor
-        return resized_y
+        return resized_y.permute(0, 2, 3, 4, 1).to(y.dtype)
     else:
         return y
 
